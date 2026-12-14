@@ -10,7 +10,12 @@ The extension adds SmartUI visual regression testing to Netlify deploys:
 
 1. The user installs the extension on their Netlify team. Then, in a site's configuration, they enter their username, access key and SmartUI project name.
 2. The extension stores these on the site as environment variables.
-3. On every deploy of that site, it finds the HTML pages in the publish folder and opens each one in a cloud browser on the TestMu AI grid using Playwright. It sends a full-page screenshot of each page to SmartUI, which compares it against the baseline.
+3. It checks the credentials with TestMu AI before saving them.
+4. On every deploy of that site, it lists the HTML pages in the publish folder and opens each one in a cloud browser on the TestMu AI grid using Playwright:
+   - In `onPostBuild`, before the deploy goes live, it screenshots those pages on the site's live URL (`URL`). These are the SmartUI baseline.
+   - In `onSuccess`, after the deploy succeeds, it screenshots the same pages on the new deploy's URL (`DEPLOY_URL`). SmartUI compares them with the baseline.
+
+   A page that fails, or doesn't exist on the live site yet, is logged and skipped. Screenshot errors never fail the user's build.
 
 ## How it reaches users
 
@@ -33,7 +38,7 @@ this repo ──(git push to production branch)──▶ Netlify "hosting" site 
 | Language | TypeScript (strict) | type-checked with `tsc -b`; bundled by the SDK (esbuild) |
 | Settings UI | React 18, Netlify SDK UI components, Tailwind CSS 3, Vite 5 | rendered by Netlify in a sandboxed iframe |
 | UI ↔ backend | tRPC 11 + TanStack Query, validated with Zod | served as a Netlify Function at `/api/trpc` |
-| Build-time work | `playwright-core` (connects to the TestMu AI grid; downloads no browsers), `cheerio` (parses HTML) | runs inside the user's Netlify build |
+| Build-time work | `playwright-core` (connects to the TestMu AI grid; downloads no browsers) | runs inside the user's Netlify build |
 | Visual testing | TestMu AI SmartUI | screenshots are sent with the `smartui.takeScreenshot` action |
 
 ## Project structure
@@ -105,17 +110,26 @@ The Netlify CLI is installed as a dev dependency, so run it with `npx netlify` (
 | `npm run typecheck` | Type-checks the UI and backend |
 | `npm run build` | Builds the whole extension into `.ntli/` (the same thing Netlify runs) |
 | `npm run dev` | Starts the local dev server for the settings UI |
-| `npm run dev:open` | Same as `npm run dev`, then opens the UI preview inside the Netlify app |
+| `npm run dev:open` | Same as `npm run dev`, then opens the Netlify app's local development settings page |
 
 ## Testing locally
 
 ### Settings UI
 
-```bash
-npm run dev:open
-```
+The UI only renders inside the Netlify app. Opening `http://localhost:8888` directly shows "Loading your extension outside of the Netlify app is unsupported". To preview it, Netlify's [local development flow](https://developers.netlify.com/sdk/extension-ui/develop-locally/) needs a private extension on a test team:
 
-This opens the Netlify UI with your local extension UI loaded into it. Changes to `src/ui/` reload live.
+1. Publish this code as a **private** extension on your own test team (steps 1–3 of [Testing on Netlify](#testing-on-netlify)).
+2. Copy the slug Netlify gives it (**Extensions → Created by your team → the extension → Manage → Details**). Pass it with `--slug` rather than changing `extension.yaml`.
+3. Run `npx netlify login`.
+4. Run:
+   ```bash
+   npm run dev:open -- --slug <your-test-slug>
+   ```
+   This opens `app.netlify.com/extension-ui/dev`. Save the settings there.
+5. Install the private extension on the test team and open a site's configuration. The Netlify UI now loads your local UI, and changes to `src/ui/` reload live.
+6. When you're done, stop the dev server and select **Delete settings** at https://app.netlify.com/extension-ui/dev.
+
+Saving the form makes real Netlify API calls. Use a throwaway test site.
 
 ### Build event handlers (the screenshot logic)
 
@@ -131,7 +145,8 @@ You need a small test site, separate from this repo. Netlify documents this in [
    [integrations.dev]
    path = "../lambdatest-netlify-integration"
    ```
-4. Set the credentials on the test site (in Netlify, or exported in your shell): `LAMBDATEST_USERNAME`, `LAMBDATEST_ACCESS_KEY`, `LAMBDATEST_PROJECT_ID`.
+4. Export the credentials in your shell: `LAMBDATEST_USERNAME`, `LAMBDATEST_ACCESS_KEY`, `LAMBDATEST_PROJECT_ID`. A key saved through the settings form isn't available here: it's stored as a secret without a `dev` value.
+   Also export `URL` (a live site to use as the baseline) and `DEPLOY_URL` (the URL to compare). A local build doesn't deploy, so these aren't set for you.
 5. Build the extension (`npm run build` in this repo). Then, in the test site folder:
    ```bash
    npx netlify build --context=dev
@@ -159,10 +174,11 @@ Never make a test extension public. A public extension can't be made private aga
 
 ## Gotchas
 
-- **Slug:** `lambdatest-poc` identifies the published extension. Changing it creates a different extension instead of updating this one. The display name and logo can be changed in Netlify's extension settings.
+- **Slug:** `lambdatest-poc` identifies the published extension. Changing it creates a different extension instead of updating this one. The display name (`name` in `extension.yaml`, now "TestMu AI") can change safely. The marketplace listing page (netlify.com/integrations/lambdatest/) is managed by Netlify, so its copy and logo are changed through their partner team.
 - **Never log `constants` or `process.env`** in build handlers. They contain `NETLIFY_API_TOKEN` and the user's access key, and build logs are visible to the whole team.
 - **Handlers run on every site in the team.** Always return early when the site isn't configured.
-- **Build timing:** `onPreBuild` and `onPostBuild` run before the new deploy is live. `onSuccess` runs after it's published.
+- **Build timing:** `onPreBuild` and `onPostBuild` run before the deploy stage, so `URL` still serves the previous deploy. `onSuccess` runs once the deploy has succeeded, so `DEPLOY_URL` serves the new one. Don't read pages from the publish folder in `onPreBuild`: the site hasn't been built yet.
+- **Secret access key:** the key is saved with `is_secret`, for the production, deploy-preview and branch-deploy contexts, scoped to builds. If Netlify refuses that (for example on a plan without granular scopes), it is saved as a normal variable and the form shows a warning. Once a variable is a secret, it can't be turned back into a normal one.
 
 ## References
 

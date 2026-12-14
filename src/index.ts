@@ -18,7 +18,7 @@ const isConfigured = () => {
   return Boolean(username && accessKey && project);
 };
 
-const log = (message: string) => console.log(`[TestMu AI SmartUI] ${message}`);
+const log = (message: string) => console.log(`[TestMu AI] ${message}`);
 
 /**
  * Lists the HTML pages in the publish directory as URL paths:

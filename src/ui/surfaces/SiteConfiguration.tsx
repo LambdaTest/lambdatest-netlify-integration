@@ -40,7 +40,7 @@ export const SiteConfiguration = () => {
   return (
     <SiteConfigurationSurface>
       <Card>
-        <CardTitle>TestMu AI SmartUI</CardTitle>
+        <CardTitle>TestMu AI</CardTitle>
         <p>
           Captures screenshots of your site's HTML pages before and after each deploy and
           sends them to SmartUI for visual comparison.
@@ -51,7 +51,7 @@ export const SiteConfiguration = () => {
             account settings
           </Link>
           . No account yet?{" "}
-          <Link href="https://accounts.lambdatest.com/register" external>
+          <Link href="https://www.testmuai.com/register/" external>
             Sign up for free
           </Link>
           .

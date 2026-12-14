@@ -3,7 +3,7 @@ config:
   # The slug of the published integration. Keep it unchanged so this upgrade
   # replaces the existing listing in place.
   slug: lambdatest-poc
-  name: lambdatest-poc
+  name: TestMu AI
 
   ui:
     surfaces:
