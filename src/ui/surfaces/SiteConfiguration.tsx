@@ -13,13 +13,19 @@ import { useState } from "react";
 import { z } from "zod";
 import { trpc } from "../trpc.js";
 
-const schema = z.object({
-  username: z.string().trim().min(1, "Enter your username"),
-  accessKey: z.string().trim().min(1, "Enter your access key"),
-  project: z.string().trim().min(1, "Enter your SmartUI project name"),
-});
+// The access key may be left empty when one is already saved. The server
+// then keeps it, as long as the username is unchanged.
+const schemaFor = (hasAccessKey: boolean) =>
+  z.object({
+    username: z.string().trim().min(1, "Enter your username"),
+    accessKey: hasAccessKey
+      ? z.string().trim()
+      : z.string().trim().min(1, "Enter your access key"),
+    project: z.string().trim().min(1, "Enter your SmartUI project name"),
+  });
 
-type Saved = { secret: boolean } | null;
+// secret is null when the saved key was kept unchanged.
+type Saved = { secret: boolean | null } | null;
 
 export const SiteConfiguration = () => {
   const utils = trpc.useUtils();
@@ -72,17 +78,17 @@ export const SiteConfiguration = () => {
         )}
 
         {saved && (
-          <Alert type={saved.secret ? "success" : "warn"}>
-            {saved.secret
-              ? "Saved. Screenshots run on this site's next deploy."
-              : "Saved, but Netlify did not accept the access key as a secret value, so it is stored as a normal environment variable."}
+          <Alert type={saved.secret === false ? "warn" : "success"}>
+            {saved.secret === false
+              ? "Saved, but Netlify did not accept the access key as a secret value, so it is stored as a normal environment variable."
+              : "Saved. Screenshots run on this site's next deploy."}
           </Alert>
         )}
 
         {save.error && <Alert type="error">{save.error.message}</Alert>}
 
         <Form
-          schema={schema}
+          schema={schemaFor(Boolean(config.data?.hasAccessKey))}
           defaultValues={{
             username: config.data?.username ?? "",
             accessKey: "",
@@ -98,10 +104,10 @@ export const SiteConfiguration = () => {
           <FormFieldSecret
             name="accessKey"
             label="Access key"
-            required
+            required={!config.data?.hasAccessKey}
             helpText={
               config.data?.hasAccessKey
-                ? "An access key is saved. Enter it again to save changes."
+                ? "An access key is saved. Leave this empty to keep it, or enter a new one. Changing the username needs the key."
                 : "Stored as a secret environment variable on this site."
             }
           />

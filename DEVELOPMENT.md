@@ -77,6 +77,7 @@ Generated folders (git-ignored): `node_modules/`, `.ntli/` (build output), `.net
 | `LAMBDATEST_USERNAME` | TestMu AI username |
 | `LAMBDATEST_ACCESS_KEY` | TestMu AI access key (secret) |
 | `LAMBDATEST_PROJECT_ID` | SmartUI project name |
+| `LAMBDATEST_MAX_PAGES` | Optional, set by the user. Pages captured per run (default 50). Shallow pages come first |
 
 These names are kept from the original integration so existing installs keep working. Don't rename them.
 
@@ -178,7 +179,14 @@ Never make a test extension public. A public extension can't be made private aga
 - **Never log `constants` or `process.env`** in build handlers. They contain `NETLIFY_API_TOKEN` and the user's access key, and build logs are visible to the whole team.
 - **Handlers run on every site in the team.** Always return early when the site isn't configured.
 - **Build timing:** `onPreBuild` and `onPostBuild` run before the deploy stage, so `URL` still serves the previous deploy. `onSuccess` runs once the deploy has succeeded, so `DEPLOY_URL` serves the new one. Don't read pages from the publish folder in `onPreBuild`: the site hasn't been built yet.
-- **Secret access key:** the key is saved with `is_secret`, for the production, deploy-preview and branch-deploy contexts, scoped to builds. If Netlify refuses that (for example on a plan without granular scopes), it is saved as a normal variable and the form shows a warning. Once a variable is a secret, it can't be turned back into a normal one.
+- **Secret access key:** the key is written first, with `is_secret`, for the production, deploy-preview and branch-deploy contexts (never `dev`), scoped to builds.
+  - If Netlify won't convert an existing plain key (saved by the old integration), it is deleted and created again as a secret.
+  - Only if Netlify refuses the request (HTTP 400, 403 or 422) is the key saved as a normal variable, still without `dev`, and the form shows a warning. Network errors, 5xx responses and rate limits show an error instead, and nothing else is changed.
+  - A secret can't be turned back into a normal variable, so there is no plain fallback for a key that's already secret.
+  - Existing keys from the old integration stay plain text until the user saves the settings again.
+- **Saving without the key:** when a key is saved, the form can be submitted with the key empty to change only the project. Changing the username needs the key, because the credentials are checked again.
+- **SmartUI build names:** each run gets its own build name (`Netlify <context> <deploy id> baseline` or `comparison`), so the two runs aren't grouped into one build.
+- **Build time:** pages load one after another, twice per deploy, so the page cap (`LAMBDATEST_MAX_PAGES`) keeps large sites from slowing every build. Video recording is off.
 
 ## References
 

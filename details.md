@@ -10,6 +10,8 @@ TestMu AI (formerly LambdaTest) SmartUI catches visual changes on your site befo
 
 Screenshots are taken on Chrome, in the TestMu AI cloud. Your build doesn't need to install any browsers. If a screenshot fails, the error is logged and your deploy carries on.
 
+To keep builds fast, up to 50 pages are captured per deploy, starting with the home page and top-level pages. To change the limit, set a `LAMBDATEST_MAX_PAGES` environment variable on the site.
+
 ## Set up
 
 1. Install the extension on your team.
@@ -18,7 +20,7 @@ Screenshots are taken on Chrome, in the TestMu AI cloud. Your build doesn't need
 4. Enter a **SmartUI project name**. You can enter a new name: the project is created on the first run.
 5. Save, then deploy the site.
 
-The extension stores these settings as environment variables on the site. The access key is stored as a secret. Sites that aren't configured aren't affected.
+The extension stores these settings as environment variables on the site. The access key is stored as a secret. If you set up the integration before this version, your key is converted to a secret the next time you save the settings. Sites that aren't configured aren't affected.
 
 ## Requirements
 

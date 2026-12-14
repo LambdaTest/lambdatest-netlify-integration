@@ -39,8 +39,43 @@ function extractPagesFromHTMLFiles(publishDir: string): string[] {
     }
   };
   if (fs.existsSync(publishDir)) walk(publishDir);
-  return found.sort();
+  // Shallow pages first (home page, top-level sections), then alphabetical, so
+  // the page cap keeps the most important pages.
+  const depth = (p: string) => p.split("/").filter(Boolean).length;
+  return found.sort((a, b) => depth(a) - depth(b) || a.localeCompare(b));
 }
+
+const DEFAULT_MAX_PAGES = 50;
+
+/** Page cap per run, from LAMBDATEST_MAX_PAGES. Keeps large sites from slowing every build. */
+const maxPages = () => {
+  const value = Number.parseInt(process.env["LAMBDATEST_MAX_PAGES"] ?? "", 10);
+  return Number.isInteger(value) && value > 0 ? value : DEFAULT_MAX_PAGES;
+};
+
+/** The pages to capture: the same list for the baseline and the comparison. */
+function selectPages(publishDir: string, report: boolean): string[] {
+  const all = extractPagesFromHTMLFiles(publishDir);
+  const limit = maxPages();
+  const selected = all.slice(0, limit);
+  if (report && all.length > limit) {
+    const skipped = all.slice(limit);
+    const shown = skipped.slice(0, 20).join(", ");
+    const more = skipped.length > 20 ? ` and ${skipped.length - 20} more` : "";
+    log(
+      `Capturing ${limit} of ${all.length} pages. Set LAMBDATEST_MAX_PAGES to change the limit. ` +
+        `Skipped: ${shown}${more}`,
+    );
+  }
+  return selected;
+}
+
+/** One SmartUI build name per run, so the baseline and comparison runs aren't grouped together. */
+const buildName = (baseline: boolean) => {
+  const deploy = process.env["DEPLOY_ID"] ?? new Date().toISOString();
+  const context = process.env["CONTEXT"] ?? "build";
+  return `Netlify ${context} ${deploy} ${baseline ? "baseline" : "comparison"}`;
+};
 
 /** Opens each page of `baseUrl` on a cloud browser and sends a full-page screenshot to SmartUI. */
 async function captureScreenshots(baseUrl: string, paths: string[], baseline: boolean) {
@@ -50,12 +85,13 @@ async function captureScreenshots(baseUrl: string, paths: string[], baseline: bo
     browserVersion: "latest",
     "LT:Options": {
       platform: "Windows 11",
-      build: project,
+      build: buildName(baseline),
       name: baseline ? "Netlify SmartUI baseline (before deploy)" : "Netlify SmartUI comparison (after deploy)",
       user: username,
       accessKey,
       network: true,
-      video: true,
+      // Video recording would slow every build down. Screenshots are what SmartUI compares.
+      video: false,
       console: true,
       smartUIProjectName: project,
       ...(baseline ? { smartUIBaseline: true } : {}),
@@ -102,12 +138,12 @@ async function captureScreenshots(baseUrl: string, paths: string[], baseline: bo
 extension.addBuildEventHandler("onPostBuild", async ({ constants }) => {
   if (!isConfigured()) return;
 
-  const pages = extractPagesFromHTMLFiles(constants.PUBLISH_DIR);
+  const pages = selectPages(constants.PUBLISH_DIR, true);
   if (pages.length === 0) {
     log(`No HTML pages found in ${constants.PUBLISH_DIR}. Nothing to capture.`);
     return;
   }
-  log(`Found ${pages.length} pages: ${pages.join(", ")}`);
+  log(`Pages to capture: ${pages.join(", ")}`);
 
   const liveUrl = process.env["URL"];
   if (!liveUrl) {
@@ -127,7 +163,7 @@ extension.addBuildEventHandler("onPostBuild", async ({ constants }) => {
 extension.addBuildEventHandler("onSuccess", async ({ constants }) => {
   if (!isConfigured()) return;
 
-  const pages = extractPagesFromHTMLFiles(constants.PUBLISH_DIR);
+  const pages = selectPages(constants.PUBLISH_DIR, false);
   if (pages.length === 0) return;
 
   const deployUrl = process.env["DEPLOY_URL"];
