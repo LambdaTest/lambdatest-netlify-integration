@@ -1,0 +1,6 @@
+.cache
+.ntli
+node_modules
+.netlify
+.DS_Store
+*.tsbuildinfo

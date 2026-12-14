@@ -1,25 +1,12 @@
 [build]
-command="netlify-integration build -a"
-publish=".ntli/site/static"
-
-[functions]
-directory=".ntli/site/netlify/functions"
-node_bundler = "esbuild"
-
-[[headers]]
-for="/ui/*"
-[headers.values]
-Access-Control-Allow-Origin="*"
-Access-Control-Allow-Headers="*"
-Access-Control-Allow-Methods="*"
-
-[dev]
-autoLaunch = false
-functions = ".ntli/site/netlify/functions"
+command = "netlify-extension build"
 publish = ".ntli/site/static"
 
-[[integrations]]
-	name = "lambdatest-poc"
+[dev]
+command = "netlify-extension dev"
 
-  [integrations.config]
-    before = true
+[functions]
+directory = "src/endpoints"
+
+[[plugins]]
+package = "@netlify/netlify-plugin-netlify-extension"

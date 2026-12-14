@@ -1,264 +1,181 @@
-// Documentation: https://sdk.netlify.com
-import { NetlifyIntegration } from "@netlify/sdk";
-import { getConfigFileParsingDiagnostics } from "typescript";
+// Documentation: https://developers.netlify.com/sdk/
+import { NetlifyExtension } from "@netlify/sdk";
+import fs from "node:fs";
+import path from "node:path";
+import { chromium } from "playwright-core";
 
-import fs from 'fs';
-import path from 'path';
-import cheerio from 'cheerio';
-import axios, { all } from 'axios';
-import {chromium} from 'playwright'
-import { EnvVarRequest } from "@netlify/sdk/client";
+const extension = new NetlifyExtension();
 
-const integration = new NetlifyIntegration();
-
-
-integration.addApiHandler("lambdatest-user-auth", async (event, context) => {
-  try {
-    const { client } = context;
-
-    if (!event.body) {
-      event.body = '';
-    }
-
-    const eventBody = JSON.parse(event.body);
-    const { siteId, accountId, username, token, project } = eventBody;
-
-    const lambdatestUserAuthUrl = `https://auth.lambdatest.com/api/user/token/auth`;
-
-    // Use the data property in the axios post
-    const authResponse = await axios.post(lambdatestUserAuthUrl, { ...eventBody }, {
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    });
-
-    const envVariables: Record<string, EnvVarRequest> = {
-      LAMBDATEST_USERNAME: username,
-      LAMBDATEST_ACCESS_KEY: token,
-      LAMBDATEST_PROJECT_ID: project
-    }
-
-    const tokenEnvironmentVariableObject = {
-      accountId, // Include the accountId property
-      siteId,
-      variables: envVariables
-    };
-    
-    const environmentVariable = await client.createOrUpdateVariables(tokenEnvironmentVariableObject);
-
-    console.log(`Status for the final response: ${environmentVariable}`);
-    console.log(`Status for the final response: ${JSON.stringify(environmentVariable)}`);
-
-    return {
-      statusCode: authResponse.status,
-      body: JSON.stringify({ success: true }),
-    };
-  } catch (error: any) {
-    console.error('Error:', error);
-
-    return {
-      statusCode: 500,
-      body: JSON.stringify({ success: false, error: error.message }),
-    };
-  }
+// Netlify runs build event handlers on every site in the team, so skip sites
+// where the extension has not been configured.
+const settings = () => ({
+  username: process.env["LAMBDATEST_USERNAME"] ?? "",
+  accessKey: process.env["LAMBDATEST_ACCESS_KEY"] ?? "",
+  project: process.env["LAMBDATEST_PROJECT_ID"] ?? "",
 });
+const isConfigured = () => {
+  const { username, accessKey, project } = settings();
+  return Boolean(username && accessKey && project);
+};
 
+const log = (message: string) => console.log(`[TestMu AI] ${message}`);
 
-integration.onEnable(async (_, { teamId, siteId, client }) => {
-  // Build event handlers are disabled by default, so we need to
-  // enable them when the integration is enabled.
-
-  console.log(`Hello world from onEnable event: ${siteId}`);
-  siteId && await client.enableBuildEventHandlers(siteId);
-  
-  return {
-    statusCode: 200,
+/**
+ * Lists the HTML pages in the publish directory as URL paths:
+ * index.html -> "/", about/index.html -> "/about/", blog/post.html -> "/blog/post.html".
+ * The 404 page is skipped.
+ */
+function extractPagesFromHTMLFiles(publishDir: string): string[] {
+  const found: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!entry.name.startsWith(".")) walk(full);
+      } else if (entry.name.endsWith(".html") && entry.name !== "404.html") {
+        const relative = path.relative(publishDir, full).split(path.sep).join("/");
+        found.push("/" + relative.replace(/(^|\/)index\.html$/, "$1"));
+      }
+    }
   };
+  if (fs.existsSync(publishDir)) walk(publishDir);
+  // Shallow pages first (home page, top-level sections), then alphabetical, so
+  // the page cap keeps the most important pages.
+  const depth = (p: string) => p.split("/").filter(Boolean).length;
+  return found.sort((a, b) => depth(a) - depth(b) || a.localeCompare(b));
+}
+
+const DEFAULT_MAX_PAGES = 50;
+
+/** Page cap per run, from LAMBDATEST_MAX_PAGES. Keeps large sites from slowing every build. */
+const maxPages = () => {
+  const value = Number.parseInt(process.env["LAMBDATEST_MAX_PAGES"] ?? "", 10);
+  return Number.isInteger(value) && value > 0 ? value : DEFAULT_MAX_PAGES;
+};
+
+/** The pages to capture: the same list for the baseline and the comparison. */
+function selectPages(publishDir: string, report: boolean): string[] {
+  const all = extractPagesFromHTMLFiles(publishDir);
+  const limit = maxPages();
+  const selected = all.slice(0, limit);
+  if (report && all.length > limit) {
+    const skipped = all.slice(limit);
+    const shown = skipped.slice(0, 20).join(", ");
+    const more = skipped.length > 20 ? ` and ${skipped.length - 20} more` : "";
+    log(
+      `Capturing ${limit} of ${all.length} pages. Set LAMBDATEST_MAX_PAGES to change the limit. ` +
+        `Skipped: ${shown}${more}`,
+    );
+  }
+  return selected;
+}
+
+/** One SmartUI build name per run, so the baseline and comparison runs aren't grouped together. */
+const buildName = (baseline: boolean) => {
+  const deploy = process.env["DEPLOY_ID"] ?? new Date().toISOString();
+  const context = process.env["CONTEXT"] ?? "build";
+  return `Netlify ${context} ${deploy} ${baseline ? "baseline" : "comparison"}`;
+};
+
+/** Opens each page of `baseUrl` on a cloud browser and sends a full-page screenshot to SmartUI. */
+async function captureScreenshots(baseUrl: string, paths: string[], baseline: boolean) {
+  const { username, accessKey, project } = settings();
+  const capabilities = {
+    browserName: "Chrome",
+    browserVersion: "latest",
+    "LT:Options": {
+      platform: "Windows 11",
+      build: buildName(baseline),
+      name: baseline ? "Netlify SmartUI baseline (before deploy)" : "Netlify SmartUI comparison (after deploy)",
+      user: username,
+      accessKey,
+      network: true,
+      // Video recording would slow every build down. Screenshots are what SmartUI compares.
+      video: false,
+      console: true,
+      smartUIProjectName: project,
+      ...(baseline ? { smartUIBaseline: true } : {}),
+    },
+  };
+
+  const browser = await chromium.connect(
+    `wss://cdp.lambdatest.com/playwright?capabilities=${encodeURIComponent(JSON.stringify(capabilities))}`,
+  );
+  let captured = 0;
+  try {
+    for (const pagePath of paths) {
+      const url = new URL(pagePath, baseUrl).toString();
+      const page = await browser.newPage();
+      try {
+        const response = await page.goto(url, { waitUntil: "load" });
+        if (!response || !response.ok()) {
+          // Expected in the baseline for pages that are new in this deploy.
+          log(`Skipped ${url} (HTTP ${response?.status() ?? "no response"}).`);
+          continue;
+        }
+        await page.evaluate(
+          (_) => {},
+          `lambdatest_action: ${JSON.stringify({
+            action: "smartui.takeScreenshot",
+            arguments: { fullPage: true, screenshotName: pagePath },
+          })}`,
+        );
+        captured++;
+      } catch (error) {
+        log(`Could not capture ${url}: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+  log(`Sent ${captured} of ${paths.length} screenshots to SmartUI project "${project}".`);
+}
+
+// Before the deploy: the site's main URL still serves the previous deploy, so
+// screenshot it as the SmartUI baseline.
+extension.addBuildEventHandler("onPostBuild", async ({ constants }) => {
+  if (!isConfigured()) return;
+
+  const pages = selectPages(constants.PUBLISH_DIR, true);
+  if (pages.length === 0) {
+    log(`No HTML pages found in ${constants.PUBLISH_DIR}. Nothing to capture.`);
+    return;
+  }
+  log(`Pages to capture: ${pages.join(", ")}`);
+
+  const liveUrl = process.env["URL"];
+  if (!liveUrl) {
+    log("The site has no URL yet, so there is no baseline to capture.");
+    return;
+  }
+  try {
+    await captureScreenshots(liveUrl, pages, true);
+  } catch (error) {
+    // Never fail the user's build because of screenshots.
+    log(`Baseline capture failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
 });
 
-integration.addBuildEventHandler(
-  "onPreBuild",
-  async ({ buildConfig, constants, netlifyConfig }) => {
-    console.log(`The constants for preBuild are: ${JSON.stringify(constants)}`);
+// After the deploy: screenshot the same pages on this deploy's own URL, and
+// SmartUI compares them with the baseline.
+extension.addBuildEventHandler("onSuccess", async ({ constants }) => {
+  if (!isConfigured()) return;
 
-    try {
-      // Example: Read HTML files and extract page URLs
-      try {
-        // Get the list of generated files from the Netlify API
-        const netlifyApiUrl = `https://api.netlify.com/api/v1/sites/${constants.SITE_ID}`;
-        const response = await axios.get(netlifyApiUrl, {
-          headers: {
-            Authorization: `Bearer ${constants.NETLIFY_API_TOKEN}`,
-          },
-        });
-  
-        if (response.data) {
-          const siteData = response.data;
-          
-          if (siteData && siteData.url) {
-            const buildOutputDir = constants.PUBLISH_DIR;
-            const pages = await extractPagesFromHTMLFiles(buildOutputDir);
-            console.log("List of generated pages:", pages);
-      
-            if (pages && pages.length > 0) {
+  const pages = selectPages(constants.PUBLISH_DIR, false);
+  if (pages.length === 0) return;
 
-              const capabilities = {
-                'browserName': 'Chrome', // Browsers allowed: `Chrome`, `MicrosoftEdge`, `pw-chromium`, `pw-firefox` and `pw-webkit`
-                'browserVersion': 'latest',
-                'LT:Options': {
-                  'platform': 'Windows 11',
-                  "smartUIBaseline": true,
-                  'build': process.env.LAMBDATEST_PROJECT_ID,
-                  'name': 'Netlify SmartUI Pre-Deployment Test',
-                  'user': process.env.LAMBDATEST_USERNAME,
-                  'accessKey': process.env.LAMBDATEST_ACCESS_KEY,
-                  'network': true,
-                  'video': true,
-                  'console': true,
-                  "smartUIProjectName": process.env.LAMBDATEST_PROJECT_ID //Add the required Smart UI Project name
-                }
-              }
-            
-              const browser = await chromium.connect({
-                wsEndpoint: `wss://cdp.lambdatest.com/playwright?capabilities=${encodeURIComponent(JSON.stringify(capabilities))}`
-              })
-      
-              for (const generatedPage of pages) {
-                const fullURL = siteData.url + generatedPage; // Concatenate the base URL and page
-              
-                const page = await browser.newPage()
-              
-                await page.goto(fullURL)
-                // Add the following command in order to take screenshot in SmartUI 
-                await page.evaluate((_) => {},
-                `lambdatest_action: ${JSON.stringify({ action: "smartui.takeScreenshot", arguments: { fullPage: true, screenshotName: generatedPage } })}`);
-                
-                console.log(`Captured a screenshot of ${fullURL} and sent it to LambdaTest Smart UI.`);
-              }
-              await browser.close();
-            }
-          } else {
-            console.error("No deploy_url found in siteData.");
-          }
-          // You can now work with the list of generated files.
-        }
-      } catch (error) {
-        console.error("Error fetching site data:", error);
-      }
-      
-    } catch (error) {
-      console.error("Error fetching generated pages:", error);
-    }
-
+  const deployUrl = process.env["DEPLOY_URL"];
+  if (!deployUrl) {
+    log("DEPLOY_URL is not set, so the new deploy cannot be captured.");
+    return;
   }
-);
-
-integration.addBuildEventHandler(
-  "onPostBuild",
-  async ({ buildConfig, constants, netlifyConfig }) => {
-    console.log(`The constants are: ${JSON.stringify(constants)}`);
-
-
-    try {
-      // Example: Read HTML files and extract page URLs
-      try {
-        // Get the list of generated files from the Netlify API
-        const netlifyApiUrl = `https://api.netlify.com/api/v1/sites/${constants.SITE_ID}`;
-        const response = await axios.get(netlifyApiUrl, {
-          headers: {
-            Authorization: `Bearer ${constants.NETLIFY_API_TOKEN}`,
-          },
-        });
-  
-        if (response.data) {
-          const siteData = response.data;
-          
-          if (siteData && siteData.deploy_url) {
-            const buildOutputDir = constants.PUBLISH_DIR;
-            const pages = await extractPagesFromHTMLFiles(buildOutputDir);
-            console.log("List of generated pages:", pages);
-      
-            if (pages && pages.length > 0) {
-              const capabilities = {
-                'browserName': 'Chrome', // Browsers allowed: `Chrome`, `MicrosoftEdge`, `pw-chromium`, `pw-firefox` and `pw-webkit`
-                'browserVersion': 'latest',
-                'LT:Options': {
-                  'platform': 'Windows 11',
-                  'build': process.env.LAMBDATEST_PROJECT_ID,
-                  'name': 'Netlify SmartUI Post-Deployment Test',
-                  'user': process.env.LAMBDATEST_USERNAME,
-                  'accessKey': process.env.LAMBDATEST_ACCESS_KEY,
-                  'network': true,
-                  'video': true,
-                  'console': true,
-                  "smartUIProjectName": process.env.LAMBDATEST_PROJECT_ID //Add the required Smart UI Project name
-                }
-              }
-            
-              const browser = await chromium.connect({
-                wsEndpoint: `wss://cdp.lambdatest.com/playwright?capabilities=${encodeURIComponent(JSON.stringify(capabilities))}`
-              })
-      
-              for (const generatedPage of pages) {
-                const fullURL = siteData.deploy_url + generatedPage; // Concatenate the base URL and page
-              
-                const page = await browser.newPage()
-              
-                await page.goto(fullURL)
-                // Add the following command in order to take screenshot in SmartUI 
-                await page.evaluate((_) => {},
-                `lambdatest_action: ${JSON.stringify({ action: "smartui.takeScreenshot", arguments: { fullPage: true, screenshotName: generatedPage } })}`);
-              
-                console.log(`Captured a screenshot of ${fullURL} and sent it to LambdaTest Smart UI.`);
-              }
-              await browser.close();
-            }
-          } else {
-            console.error("No deploy_url found in siteData.");
-          }
-          // You can now work with the list of generated files.
-        }
-      } catch (error) {
-        console.error("Error fetching site data:", error);
-      }
-      
-    } catch (error) {
-      console.error("Error fetching generated pages:", error);
-    }
-
+  try {
+    await captureScreenshots(deployUrl, pages, false);
+  } catch (error) {
+    log(`Comparison capture failed: ${error instanceof Error ? error.message : String(error)}`);
   }
-);
+});
 
-async function extractPagesFromHTMLFiles(buildOutputDir: string): Promise<string[]> {
-  const pages: string[] = [];
-
-  async function processDirectory(directoryPath: string, parentFolderName: string = '') {
-    const items = fs.readdirSync(directoryPath);
-
-    for (const item of items) {
-      const itemPath = path.join(directoryPath, item);
-      const isDirectory = fs.statSync(itemPath).isDirectory();
-
-      if (isDirectory) {
-        // If the item is a subdirectory, recursively process it
-        const folderName = path.basename(item);
-        await processDirectory(itemPath, parentFolderName ? `${parentFolderName}/${folderName}` : `/${folderName}`);
-      } else if (item.endsWith('.html')) {
-        // If the item is an HTML file, extract the page URL with folder name and a slash
-        const htmlContent = fs.readFileSync(itemPath, 'utf-8');
-        const $ = cheerio.load(htmlContent);
-        const pageURL = $('meta[property="og:url"]').attr('content') || $('link[rel="canonical"]').attr('href') || item;
-        const fullURL = parentFolderName ? `${parentFolderName}/${pageURL}` : `/${pageURL}`;
-        pages.push(fullURL);
-      }
-    }
-  }
-
-  // Start the recursive processing from the buildOutputDir
-  await processDirectory(buildOutputDir);
-
-  return pages;
-}
-  
-export { integration, extractPagesFromHTMLFiles };
-export {};
+export { extension, extractPagesFromHTMLFiles };

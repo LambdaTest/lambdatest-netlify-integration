@@ -1,79 +1,53 @@
-# Netlify Integration with TestMu AI (Formerly LambdaTest)
+# TestMu AI for Netlify (Formerly LambdaTest)
 
 <p align="center">
   <a href="https://www.testmuai.com/"><img src="https://img.shields.io/badge/MADE%20BY%20TestMu%20AI-000000.svg?style=for-the-badge&labelColor=000" alt="Made by TestMu AI"></a>
   <a href="https://community.testmuai.com/"><img src="https://img.shields.io/badge/Join%20the%20community-blueviolet.svg?style=for-the-badge&labelColor=000000" alt="Community"></a>
 </p>
 
-## Getting Started
+## What it does
 
-[TestMu AI](https://www.testmuai.com/) (Formerly LambdaTest) is the world's first full-stack AI Agentic Quality Engineering platform that empowers teams to test intelligently, smarter, and ship faster. Built for scale, it offers a full-stack testing cloud with 10K+ real devices and 3,000+ browsers. With AI-native test management, MCP servers, and agent-based automation, TestMu AI supports Selenium, Appium, Playwright, and all major frameworks. 
+The TestMu AI extension for Netlify adds visual regression testing to your Netlify deploys. On every deploy it takes full-page screenshots of your site's HTML pages and sends them to [SmartUI](https://www.testmuai.com/support/docs/smart-visual-regression-testing/), which shows what changed:
 
-With TestMu AI (Formerly LambdaTest), you can integrate Netlify deployments with automated testing pipelines. This sample shows how to configure the official TestMu AI Netlify integration to trigger automated tests as part of your Netlify deployment pipeline.
+1. **Before the deploy goes live**, it screenshots your current live site. These are the baseline.
+2. **After the deploy succeeds**, it screenshots the same pages on the new deploy's URL.
+3. **In SmartUI**, you review the differences page by page.
 
-- [Sign up on TestMu AI](https://www.testmuai.com/register/) (Formerly LambdaTest).
-- Follow the [TestMu AI Documentation](https://www.testmuai.com/support/docs/) for the full setup walkthrough.
+## Use it on your site
 
-### Prerequisites
+You don't need this repo to use the extension. Install it from the Netlify UI:
 
-- A TestMu AI account. Retrieve your **Username** and **Access Key** from the TestMu AI Automation Dashboard.
-- Node.js (LTS version recommended).
-- A Netlify account.
-- Netlify CLI installed globally:
-  ```bash
-  npm install -g netlify-cli
-  ```
+1. In Netlify, open **Extensions** for your team, find **TestMu AI** and install it.
+2. Open a site, go to the extension's settings under **Site configuration**, and enter your TestMu AI username, access key and a SmartUI project name. You can find your username and access key in your [account settings](https://accounts.lambdatest.com/security).
+3. Deploy the site, then open the project in SmartUI.
 
-### Setup
+The full walkthrough is in the [setup guide](https://www.testmuai.com/support/docs/netlify-integration-with-testmu/). Don't have an account? [Sign up on TestMu AI](https://www.testmuai.com/register/).
 
-Clone the repository:
+## Develop the extension
+
+This repo is the extension's source code. It is built with the [Netlify SDK](https://developers.netlify.com/sdk/) (extensions), TypeScript and React.
 
 ```bash
 git clone https://github.com/LambdaTest/lambdatest-netlify-integration
-cd lambdatest-netlify-integration
 ```
 
-Install dependencies:
+```bash
+cd lambdatest-netlify-integration
+```
 
 ```bash
 npm install
 ```
 
-Configure your TestMu AI credentials in `netlify.toml` or as environment variables in the Netlify dashboard:
-- `LT_USERNAME` — your TestMu AI username
-- `LT_ACCESS_KEY` — your TestMu AI access key
-
-### Run tests
-
-Build the integration:
-
 ```bash
 npm run build
 ```
 
-Run in development mode:
-
-```bash
-npm run dev
-```
-
-Preview the integration:
-
-```bash
-npm run preview
-```
-
-### Local testing with TestMu AI Tunnel
-
-To test locally hosted apps, set up the TestMu AI tunnel. OS-specific guides:
-
-- [Local Testing on Windows](https://www.testmuai.com/support/docs/local-testing-for-windows/)
-- [Local Testing on macOS](https://www.testmuai.com/support/docs/local-testing-for-macos/)
-- [Local Testing on Linux](https://www.testmuai.com/support/docs/local-testing-for-linux/)
+The project structure, the local and Netlify testing steps, and the release process are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Contributions
 
-Contributions are welcome. Open an issue to discuss your idea before submitting a pull request. When reporting bugs, include your Node.js version, OS, and Angular CLI version.
+Contributions are welcome. Open an issue to discuss your idea before submitting a pull request. When reporting bugs, include your Node.js version, your OS, and the Netlify build log of the deploy that failed.
 
 ## TestMu AI (Formerly LambdaTest) Community
 
@@ -98,7 +72,7 @@ On **January 12, 2026**, [LambdaTest evolved to TestMu AI](https://www.testmuai.
 
 Same team. Same infrastructure. Same customer accounts. All existing LambdaTest logins, scripts, capabilities, and integrations continue to work without change.
 
-ð Find the new home for [LambdaTest](https://www.testmuai.com).
+Find the new home for [LambdaTest](https://www.testmuai.com).
 
 ### How LambdaTest Evolved into TestMu AI
 
